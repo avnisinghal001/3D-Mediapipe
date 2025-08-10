@@ -1,7 +1,7 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react'
 import { GestureRecognizer, HandLandmarker, FilesetResolver, DrawingUtils } from '@mediapipe/tasks-vision'
 
-const MasterHandControl = ({ onGestureChange, onCursorMove, onRotationChange }) => {
+const MasterHandControl = ({ onGestureChange, onCursorMove, onRotationChange, rightPanelVisible, onToggleRightPanel }) => {
   const videoRef = useRef(null)
   const canvasRef = useRef(null)
   const gestureRecognizerRef = useRef(null)
@@ -12,9 +12,10 @@ const MasterHandControl = ({ onGestureChange, onCursorMove, onRotationChange }) 
   const [currentGesture, setCurrentGesture] = useState(null)
   const lastGestureTime = useRef(0)
   
-  // Cursor control states
+  // Cursor control states with lerping
   const [isPointing, setIsPointing] = useState(false)
   const [cursorPosition, setCursorPosition] = useState({ x: 0, y: 0 })
+  const [targetCursorPosition, setTargetCursorPosition] = useState({ x: 0, y: 0 })
   const [showCursor, setShowCursor] = useState(false)
   const lastHoveredElement = useRef(null)
   
@@ -22,16 +23,29 @@ const MasterHandControl = ({ onGestureChange, onCursorMove, onRotationChange }) 
   const [hoverStartTime, setHoverStartTime] = useState(null)
   const [hoveredElement, setHoveredElement] = useState(null)
   const [hoverProgress, setHoverProgress] = useState(0)
-  const HOVER_DURATION = 5000
+  const HOVER_DURATION = 1500
   
-  // Pinch rotation states
+  // Pinch rotation states with enhanced smoothing
   const [isPinching, setIsPinching] = useState(false)
   const [pinchStartPosition, setPinchStartPosition] = useState(null)
   const [rotationDelta, setRotationDelta] = useState({ x: 0, y: 0 })
+  const [targetRotation, setTargetRotation] = useState({ x: 0, y: 0 })
   const [smoothedRotation, setSmoothedRotation] = useState({ x: 0, y: 0 })
   
-  // Smoothing parameters
-  const SMOOTHING_FACTOR = 0.3 // Smoother interpolation for fluid rotation
+  // Enhanced lerping parameters for smoother interactions
+  const TIMING_PRESETS = {
+    INSTANT: { smoothing: 0.8, cursor: 0.8 },
+    FAST: { smoothing: 0.35, cursor: 0.5 },
+    NORMAL: { smoothing: 0.25, cursor: 0.3 },
+    SLOW: { smoothing: 0.15, cursor: 0.2 },
+    VERY_SLOW: { smoothing: 0.1, cursor: 0.1 }
+  }
+  
+  // Current timing preset - change this to adjust all hand tracking smoothness
+  const CURRENT_PRESET = TIMING_PRESETS.NORMAL
+  
+  const SMOOTHING_FACTOR = CURRENT_PRESET.smoothing // Smooth rotation interpolation 
+  const CURSOR_LERP_SPEED = CURRENT_PRESET.cursor   // Smooth cursor movement
   const GESTURE_AREA_MULTIPLIER = 35 // Ultra-high sensitivity for small movements
   const PINCH_THRESHOLD = 0.08
 
@@ -144,6 +158,41 @@ const MasterHandControl = ({ onGestureChange, onCursorMove, onRotationChange }) 
     }
   }, [])
 
+  // Smooth cursor lerping animation
+  useEffect(() => {
+    let animationFrame
+    
+    const updateCursorPosition = () => {
+      setCursorPosition(prev => {
+        const newPos = {
+          x: prev.x + (targetCursorPosition.x - prev.x) * CURSOR_LERP_SPEED,
+          y: prev.y + (targetCursorPosition.y - prev.y) * CURSOR_LERP_SPEED
+        }
+        
+        // Update if position changed significantly
+        if (Math.abs(newPos.x - prev.x) > 0.1 || Math.abs(newPos.y - prev.y) > 0.1) {
+          if (onCursorMove) {
+            onCursorMove(newPos.x, newPos.y)
+          }
+        }
+        
+        return newPos
+      })
+      
+      animationFrame = requestAnimationFrame(updateCursorPosition)
+    }
+    
+    if (showCursor) {
+      updateCursorPosition()
+    }
+    
+    return () => {
+      if (animationFrame) {
+        cancelAnimationFrame(animationFrame)
+      }
+    }
+  }, [showCursor, targetCursorPosition, onCursorMove, CURSOR_LERP_SPEED])
+
   // Utility functions
   const calculateDistance = (landmark1, landmark2) => {
     const dx = landmark1.x - landmark2.x
@@ -195,7 +244,8 @@ const MasterHandControl = ({ onGestureChange, onCursorMove, onRotationChange }) 
     const HORIZONTAL_EXTENSION = 1.2 // Extend horizontal range by 20%
     const VERTICAL_OFFSET = -0.25 // Shift mapping up to cover bottom area better
 
-    // Enhanced mapping with extended coverage
+    // Mirror X coordinate to match the mirrored video display for intuitive interaction
+    // When hand moves right in mirrored video, cursor moves right on screen
     const x = Math.max(0, Math.min(screenWidth, 
       (1 - landmark.x) * screenWidth * HORIZONTAL_EXTENSION
     ))
@@ -225,7 +275,7 @@ const MasterHandControl = ({ onGestureChange, onCursorMove, onRotationChange }) 
         const gestureResults = gestureRecognizerRef.current.recognizeForVideo(video, now)
         const landmarkResults = handLandmarkerRef.current.detectForVideo(video, now)
         
-        // Clear canvas and draw video
+        // Clear canvas and draw mirrored video
         const ctx = canvas.getContext('2d')
         ctx.clearRect(0, 0, canvas.width, canvas.height)
         ctx.save()
@@ -237,7 +287,14 @@ const MasterHandControl = ({ onGestureChange, onCursorMove, onRotationChange }) 
         if (landmarkResults.landmarks && landmarkResults.landmarks.length > 0) {
           const landmarks = landmarkResults.landmarks[0]
           
-          // Check different gestures
+          // Mirror the landmarks to match the mirrored video display
+          const mirroredLandmarks = landmarks.map(landmark => ({
+            x: 1 - landmark.x,  // Mirror X coordinate
+            y: landmark.y,      // Keep Y coordinate same
+            z: landmark.z       // Keep Z coordinate same
+          }))
+          
+          // Check different gestures using original landmarks (for accuracy)
           const pointing = isPointingGesture(landmarks)
           const pinching = isPinchGesture(landmarks)
           const handCenter = getHandCenterPosition(landmarks)
@@ -245,25 +302,22 @@ const MasterHandControl = ({ onGestureChange, onCursorMove, onRotationChange }) 
           setIsPointing(pointing)
           setIsPinching(pinching)
 
-          // Handle cursor control (pointing)
+          // Handle cursor control (pointing) with smooth lerping
           if (pointing && !pinching) {
             const indexTip = landmarks[8]
             const screenPos = handToScreenCoordinates(indexTip)
             
-            setCursorPosition(screenPos)
+            // Update target position for smooth lerping
+            setTargetCursorPosition(screenPos)
             setShowCursor(true)
             
-            if (onCursorMove) {
-              onCursorMove(screenPos.x, screenPos.y)
-            }
-            
-            // System cursor emulation
+            // System cursor emulation using current lerped position
             document.body.style.cursor = 'none'
-            const el = document.elementFromPoint(screenPos.x, screenPos.y)
+            const el = document.elementFromPoint(cursorPosition.x, cursorPosition.y)
             if (el) {
               const mouseMoveEvent = new MouseEvent('mousemove', {
-                clientX: screenPos.x,
-                clientY: screenPos.y,
+                clientX: cursorPosition.x,
+                clientY: cursorPosition.y,
                 bubbles: true
               })
               el.dispatchEvent(mouseMoveEvent)
@@ -271,15 +325,15 @@ const MasterHandControl = ({ onGestureChange, onCursorMove, onRotationChange }) 
               if (lastHoveredElement.current !== el) {
                 if (lastHoveredElement.current) {
                   const mouseOutEvent = new MouseEvent('mouseout', {
-                    clientX: screenPos.x,
-                    clientY: screenPos.y,
+                    clientX: cursorPosition.x,
+                    clientY: cursorPosition.y,
                     bubbles: true
                   })
                   lastHoveredElement.current.dispatchEvent(mouseOutEvent)
                 }
                 const mouseOverEvent = new MouseEvent('mouseover', {
-                  clientX: screenPos.x,
-                  clientY: screenPos.y,
+                  clientX: cursorPosition.x,
+                  clientY: cursorPosition.y,
                   bubbles: true
                 })
                 el.dispatchEvent(mouseOverEvent)
@@ -312,19 +366,25 @@ const MasterHandControl = ({ onGestureChange, onCursorMove, onRotationChange }) 
             setHoverProgress(0)
           }
 
-          // Handle pinch rotation
+          // Handle pinch rotation with enhanced lerping
           if (pinching) {
             if (!pinchStartPosition && handCenter) {
               setPinchStartPosition(handCenter)
+              setTargetRotation({ x: 0, y: 0 }) // Reset target rotation on new pinch
               console.log("Pinch started for rotation")
             } else if (pinchStartPosition && handCenter) {
-              const deltaX = (handCenter.x - pinchStartPosition.x) * GESTURE_AREA_MULTIPLIER
+              // Mirror the X movement to match the mirrored video for intuitive rotation
+              const deltaX = ((1 - handCenter.x) - (1 - pinchStartPosition.x)) * GESTURE_AREA_MULTIPLIER
               const deltaY = (handCenter.y - pinchStartPosition.y) * GESTURE_AREA_MULTIPLIER
               
-              const targetRotation = { x: deltaY, y: deltaX }
+              // Update target rotation for smooth interpolation
+              const newTargetRotation = { x: deltaY, y: deltaX }
+              setTargetRotation(newTargetRotation)
+              
+              // Smooth lerping towards target
               const newSmoothedRotation = {
-                x: smoothedRotation.x + (targetRotation.x - smoothedRotation.x) * SMOOTHING_FACTOR,
-                y: smoothedRotation.y + (targetRotation.y - smoothedRotation.y) * SMOOTHING_FACTOR
+                x: smoothedRotation.x + (newTargetRotation.x - smoothedRotation.x) * SMOOTHING_FACTOR,
+                y: smoothedRotation.y + (newTargetRotation.y - smoothedRotation.y) * SMOOTHING_FACTOR
               }
               
               setSmoothedRotation(newSmoothedRotation)
@@ -335,44 +395,57 @@ const MasterHandControl = ({ onGestureChange, onCursorMove, onRotationChange }) 
               }
             }
 
-            // Draw pinch indicator
-            const thumbTip = landmarks[4]
-            const indexTip = landmarks[8]
+            // Draw pinch indicator with enhanced visuals using mirrored coordinates
+            const thumbTip = mirroredLandmarks[4]
+            const indexTip = mirroredLandmarks[8]
+            
+            // Draw connecting line
             ctx.strokeStyle = '#FFD700'
             ctx.lineWidth = 4
             ctx.beginPath()
-            ctx.moveTo((1 - thumbTip.x) * canvas.width, thumbTip.y * canvas.height)
-            ctx.lineTo((1 - indexTip.x) * canvas.width, indexTip.y * canvas.height)
+            ctx.moveTo(thumbTip.x * canvas.width, thumbTip.y * canvas.height)
+            ctx.lineTo(indexTip.x * canvas.width, indexTip.y * canvas.height)
             ctx.stroke()
             
+            // Draw pinch points
             ctx.fillStyle = '#FFD700'
             ctx.beginPath()
-            ctx.arc((1 - thumbTip.x) * canvas.width, thumbTip.y * canvas.height, 8, 0, 2 * Math.PI)
+            ctx.arc(thumbTip.x * canvas.width, thumbTip.y * canvas.height, 8, 0, 2 * Math.PI)
             ctx.fill()
             ctx.beginPath()
-            ctx.arc((1 - indexTip.x) * canvas.width, indexTip.y * canvas.height, 8, 0, 2 * Math.PI)
+            ctx.arc(indexTip.x * canvas.width, indexTip.y * canvas.height, 8, 0, 2 * Math.PI)
+            ctx.fill()
+            
+            // Draw rotation indicator
+            ctx.fillStyle = '#FFD700'
+            ctx.font = '14px Arial'
+            ctx.textAlign = 'center'
+            ctx.fillText('🔄 ROTATING', canvas.width / 2, 30)
             ctx.fill()
           } else {
             if (pinchStartPosition) {
               setPinchStartPosition(null)
+              setTargetRotation({ x: 0, y: 0 }) // Set target to neutral on pinch release
             }
             
-            // Smooth return to neutral rotation
+            // Enhanced smooth return to neutral rotation
             const neutralRotation = { x: 0, y: 0 }
+            const returnSpeed = SMOOTHING_FACTOR * 1.5 // Slightly faster return to neutral
             const newSmoothedRotation = {
-              x: smoothedRotation.x + (neutralRotation.x - smoothedRotation.x) * (SMOOTHING_FACTOR * 2),
-              y: smoothedRotation.y + (neutralRotation.y - smoothedRotation.y) * (SMOOTHING_FACTOR * 2)
+              x: smoothedRotation.x + (neutralRotation.x - smoothedRotation.x) * returnSpeed,
+              y: smoothedRotation.y + (neutralRotation.y - smoothedRotation.y) * returnSpeed
             }
             
             setSmoothedRotation(newSmoothedRotation)
             setRotationDelta(newSmoothedRotation)
             
-            if (onRotationChange && (Math.abs(newSmoothedRotation.x) > 0.01 || Math.abs(newSmoothedRotation.y) > 0.01)) {
+            // Continue updating rotation until very close to neutral
+            if (onRotationChange && (Math.abs(newSmoothedRotation.x) > 0.005 || Math.abs(newSmoothedRotation.y) > 0.005)) {
               onRotationChange(newSmoothedRotation.x, newSmoothedRotation.y)
             }
           }
 
-          // Draw hand landmarks with different colors based on gesture
+          // Draw hand landmarks with different colors based on gesture (using mirrored coordinates)
           const drawingUtils = new DrawingUtils(ctx)
           let connectionColor = "#00FF00"
           let landmarkColor = "#FF0000"
@@ -385,25 +458,31 @@ const MasterHandControl = ({ onGestureChange, onCursorMove, onRotationChange }) 
             landmarkColor = "#00FF00"
           }
           
-          drawingUtils.drawConnectors(landmarks, GestureRecognizer.HAND_CONNECTIONS, {
+          drawingUtils.drawConnectors(mirroredLandmarks, GestureRecognizer.HAND_CONNECTIONS, {
             color: connectionColor,
             lineWidth: 2
           })
-          drawingUtils.drawLandmarks(landmarks, {
+          drawingUtils.drawLandmarks(mirroredLandmarks, {
             color: landmarkColor,
             radius: 3
           })
 
-          // Special highlight for pointing finger
+          // Special highlight for pointing finger using mirrored coordinates
           if (pointing) {
-            const indexTip = landmarks[8]
+            const indexTip = mirroredLandmarks[8]
             ctx.beginPath()
-            ctx.arc((1 - indexTip.x) * canvas.width, indexTip.y * canvas.height, 8, 0, 2 * Math.PI)
+            ctx.arc(indexTip.x * canvas.width, indexTip.y * canvas.height, 8, 0, 2 * Math.PI)
             ctx.fillStyle = '#00FF00'
             ctx.fill()
             ctx.strokeStyle = '#FFFFFF'
             ctx.lineWidth = 2
             ctx.stroke()
+            
+            // Draw cursor indicator
+            ctx.fillStyle = '#00FF00'
+            ctx.font = '14px Arial'
+            ctx.textAlign = 'center'
+            ctx.fillText('👆 CURSOR MODE', canvas.width / 2, canvas.height - 20)
           }
         }
 
@@ -412,6 +491,30 @@ const MasterHandControl = ({ onGestureChange, onCursorMove, onRotationChange }) 
           const gesture = gestureResults.gestures[0][0]
           const gestureType = gesture.categoryName
           const confidence = gesture.score
+          
+          // Draw gesture feedback on canvas
+          ctx.fillStyle = '#FFFFFF'
+          ctx.font = 'bold 16px Arial'
+          ctx.textAlign = 'center'
+          ctx.strokeStyle = '#000000'
+          ctx.lineWidth = 3
+          
+          let gestureText = ''
+          let gestureColor = '#FFFFFF'
+          
+          if (gestureType === 'Open_Palm' || gestureType === 'Victory' || gestureType === 'ILoveYou') {
+            gestureText = '✋ EXPAND'
+            gestureColor = '#00FF00'
+          } else if (gestureType === 'Closed_Fist' || gestureType === 'Thumb_Up' || gestureType === 'Thumb_Down') {
+            gestureText = '✊ CONTRACT'
+            gestureColor = '#FF4444'
+          }
+          
+          if (gestureText) {
+            ctx.fillStyle = gestureColor
+            ctx.strokeText(gestureText, canvas.width / 2, 50)
+            ctx.fillText(gestureText, canvas.width / 2, 50)
+          }
           
           if (gestureType !== currentGesture && (now - lastGestureTime.current) > 50) {
             setCurrentGesture(gestureType)
@@ -499,45 +602,35 @@ const MasterHandControl = ({ onGestureChange, onCursorMove, onRotationChange }) 
 
   return (
     <>
-      {/* Master Hand Control Display */}
+      {/* Fixed Camera View - Always in bottom right */}
       <div style={{
         position: 'absolute',
-        top: 20,
+        bottom: 20,
         right: 20,
         zIndex: 100,
-        background: 'rgba(0, 0, 0, 0.8)',
-        padding: '10px',
-        borderRadius: '8px',
+        background: 'rgba(0, 0, 0, 0.9)',
+        padding: '8px',
+        borderRadius: '12px',
         color: 'white',
-        width: '240px'
+        boxShadow: '0 8px 32px rgba(0, 0, 0, 0.4)',
+        border: '2px solid rgba(255, 215, 0, 0.3)',
+        transition: 'all 0.3s ease'
       }}>
-        <div style={{ marginBottom: '10px', fontSize: '14px' }}>
-          <strong>🎮 Master Hand Control</strong>
-          <br />
-          Status: {isInitialized ? '✅ Ready' : '⏳ Initializing...'}
-          <br />
-          Gesture: {currentGesture || 'None'}
-          <br />
-          Pointing: {isPointing ? '🟢 YES' : '🔴 NO'}
-          <br />
-          Pinching: {isPinching ? '🟡 YES' : '🔴 NO'}
-          <br />
-          Cursor: X:{cursorPosition.x.toFixed(0)} Y:{cursorPosition.y.toFixed(0)}
-          <br />
-          Rotation: X:{rotationDelta.x.toFixed(2)} Y:{rotationDelta.y.toFixed(2)}
-          <br />
-          <small>✋ Palm/Fist = Zoom | 👆 Point = Cursor | 🤏 Pinch = Rotate</small>
-          <br />
-          <small style={{color: '#9CF'}}>🚀 Extended cursor coverage: 1.5x vertical!</small>
+        <div style={{ 
+          fontSize: '10px', 
+          textAlign: 'center', 
+          marginBottom: '5px',
+          color: '#FFD700'
+        }}>
+          📹 Live Feed
         </div>
-        
         <div style={{ position: 'relative' }}>
           <video
             ref={videoRef}
             style={{
               width: '220px',
               height: '165px',
-              borderRadius: '4px',
+              borderRadius: '8px',
               display: 'none'
             }}
             muted
@@ -548,12 +641,110 @@ const MasterHandControl = ({ onGestureChange, onCursorMove, onRotationChange }) 
             width={220}
             height={165}
             style={{
-              borderRadius: '4px',
-              border: '2px solid #333'
+              borderRadius: '8px',
+              border: '2px solid #FFD700'
             }}
           />
         </div>
       </div>
+
+      {/* Master Hand Control Panel - Right Side */}
+      {rightPanelVisible ? (
+        <div style={{
+          position: 'absolute',
+          top: 20,
+          right: 20,
+          zIndex: 100,
+          background: 'rgba(0, 0, 0, 0.8)',
+          padding: '15px',
+          borderRadius: '12px',
+          color: 'white',
+          width: '260px',
+          boxShadow: '0 8px 32px rgba(0, 0, 0, 0.3)',
+          border: '1px solid rgba(255, 255, 255, 0.1)'
+        }}>
+          {/* Close button */}
+          <button
+            onClick={() => onToggleRightPanel(false)}
+            style={{
+              position: 'absolute',
+              top: '8px',
+              right: '8px',
+              background: 'rgba(255, 255, 255, 0.1)',
+              border: 'none',
+              borderRadius: '50%',
+              width: '24px',
+              height: '24px',
+              color: 'white',
+              cursor: 'pointer',
+              fontSize: '14px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              transition: 'all 0.2s ease'
+            }}
+            onMouseEnter={(e) => e.target.style.background = 'rgba(255, 255, 255, 0.2)'}
+            onMouseLeave={(e) => e.target.style.background = 'rgba(255, 255, 255, 0.1)'}
+          >
+            ×
+          </button>
+          
+          <div style={{ fontSize: '14px' }}>
+            <strong>🎮 Master Hand Control</strong>
+            <br />
+            Status: {isInitialized ? '✅ Ready' : '⏳ Initializing...'}
+            <br />
+            Gesture: {currentGesture || 'None'}
+            <br />
+            Pointing: {isPointing ? '🟢 YES' : '🔴 NO'}
+            <br />
+            Pinching: {isPinching ? '🟡 YES' : '🔴 NO'}
+            <br />
+            Cursor: X:{cursorPosition.x.toFixed(0)} Y:{cursorPosition.y.toFixed(0)}
+            <br />
+            Rotation: X:{rotationDelta.x.toFixed(2)} Y:{rotationDelta.y.toFixed(2)}
+            <br />
+            <small>✋ Palm/Fist = Zoom | 👆 Point = Cursor | 🤏 Pinch = Rotate</small>
+            <br />
+            <small style={{color: '#9CF'}}>🚀 Extended cursor coverage: 1.5x vertical!</small>
+          </div>
+        </div>
+      ) : (
+        /* Reopen button for right panel */
+        <button
+          onClick={() => onToggleRightPanel(true)}
+          style={{
+            position: 'absolute',
+            top: '20px',
+            right: '20px',
+            background: 'rgba(0, 0, 0, 0.8)',
+            border: '1px solid rgba(255, 255, 255, 0.2)',
+            borderRadius: '8px',
+            width: '40px',
+            height: '40px',
+            color: 'white',
+            cursor: 'pointer',
+            fontSize: '18px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 100,
+            transition: 'all 0.2s ease',
+            boxShadow: '0 4px 16px rgba(0, 0, 0, 0.3)'
+          }}
+          onMouseEnter={(e) => {
+            e.target.style.background = 'rgba(255, 215, 0, 0.8)'
+            e.target.style.transform = 'scale(1.05)'
+          }}
+          onMouseLeave={(e) => {
+            e.target.style.background = 'rgba(0, 0, 0, 0.8)'
+            e.target.style.transform = 'scale(1)'
+          }}
+          title="Show Hand Control Panel"
+        >
+          📹
+        </button>
+      )}
 
       {/* Virtual Cursor with hover-to-click */}
       {showCursor && (

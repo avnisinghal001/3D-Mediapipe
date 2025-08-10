@@ -13,6 +13,10 @@ function App() {
   const [handCursorHover, setHandCursorHover] = useState(false)
   const [pinchRotation, setPinchRotation] = useState({ x: 0, y: 0 })
   
+  // Panel visibility states
+  const [leftPanelVisible, setLeftPanelVisible] = useState(true)
+  const [rightPanelVisible, setRightPanelVisible] = useState(true)
+  
   const handleGestureChange = useCallback((action, confidence) => {
     console.log(`App received gesture: ${action} with confidence: ${confidence}`)
     
@@ -88,20 +92,50 @@ function App() {
         />
       </Canvas>
       
-      {/* Instructions overlay */}
-      <div style={{
-        position: 'absolute',
-        top: 20,
-        left: 20,
-        color: 'white',
-        fontFamily: 'Arial, sans-serif',
-        fontSize: '14px',
-        background: 'rgba(0, 0, 0, 0.7)',
-        padding: '15px',
-        borderRadius: '8px',
-        zIndex: 100
-      }}>
-        <h3 style={{ margin: '0 0 10px 0', color: '#FFD700' }}>🎮 Master Hand Control Active!</h3>
+      {/* Instructions overlay - Left Panel */}
+      {leftPanelVisible && (
+        <div style={{
+          position: 'absolute',
+          top: 20,
+          left: 20,
+          color: 'white',
+          fontFamily: 'Arial, sans-serif',
+          fontSize: '14px',
+          background: 'rgba(0, 0, 0, 0.8)',
+          padding: '15px',
+          borderRadius: '12px',
+          zIndex: 100,
+          maxWidth: '380px',
+          boxShadow: '0 8px 32px rgba(0, 0, 0, 0.3)',
+          border: '1px solid rgba(255, 255, 255, 0.1)'
+        }}>
+          {/* Close button */}
+          <button
+            onClick={() => setLeftPanelVisible(false)}
+            style={{
+              position: 'absolute',
+              top: '8px',
+              right: '8px',
+              background: 'rgba(255, 255, 255, 0.1)',
+              border: 'none',
+              borderRadius: '50%',
+              width: '24px',
+              height: '24px',
+              color: 'white',
+              cursor: 'pointer',
+              fontSize: '14px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              transition: 'all 0.2s ease'
+            }}
+            onMouseEnter={(e) => e.target.style.background = 'rgba(255, 255, 255, 0.2)'}
+            onMouseLeave={(e) => e.target.style.background = 'rgba(255, 255, 255, 0.1)'}
+          >
+            ×
+          </button>
+          
+          <h3 style={{ margin: '0 0 10px 0', color: '#FFD700' }}>🎮 Master Hand Control Active!</h3>
         <p style={{ margin: '5px 0' }}>🖱️ <strong>Mouse:</strong></p>
         <p style={{ margin: '2px 0 5px 20px' }}>• Left click + drag: Rotate</p>
         <p style={{ margin: '2px 0 5px 20px' }}>• Right click + drag: Pan</p>
@@ -125,13 +159,53 @@ function App() {
         <p style={{ fontSize: '12px', color: '#9CF', marginTop: '10px' }}>
           📹 <strong>Single Camera Feed:</strong> All gestures unified!
         </p>
-      </div>
+        </div>
+      )}
+      
+      {/* Left panel reopen button - when panel is hidden */}
+      {!leftPanelVisible && (
+        <button
+          onClick={() => setLeftPanelVisible(true)}
+          style={{
+            position: 'absolute',
+            top: '20px',
+            left: '20px',
+            background: 'rgba(0, 0, 0, 0.8)',
+            border: '1px solid rgba(255, 255, 255, 0.2)',
+            borderRadius: '8px',
+            width: '40px',
+            height: '40px',
+            color: 'white',
+            cursor: 'pointer',
+            fontSize: '18px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 100,
+            transition: 'all 0.2s ease',
+            boxShadow: '0 4px 16px rgba(0, 0, 0, 0.3)'
+          }}
+          onMouseEnter={(e) => {
+            e.target.style.background = 'rgba(255, 215, 0, 0.8)'
+            e.target.style.transform = 'scale(1.05)'
+          }}
+          onMouseLeave={(e) => {
+            e.target.style.background = 'rgba(0, 0, 0, 0.8)'
+            e.target.style.transform = 'scale(1)'
+          }}
+          title="Show Controls"
+        >
+          🎮
+        </button>
+      )}
       
       {/* Master Hand Control - Single unified component */}
       <MasterHandControl 
         onGestureChange={handleGestureChange}
         onCursorMove={handleCursorMove}
         onRotationChange={handlePinchRotation}
+        rightPanelVisible={rightPanelVisible}
+        onToggleRightPanel={setRightPanelVisible}
       />
       
       {/* Test Controls for debugging */}

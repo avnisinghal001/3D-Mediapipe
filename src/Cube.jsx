@@ -7,29 +7,77 @@ function Cube({ gestureZoom = 0, handCursorHover = false, pinchRotation = { x: 0
   const [hovered, setHover] = useState(false)
   const [keys, setKeys] = useState({})
   const { camera } = useThree()
-  const [baseScale, setBaseScale] = useState(1)
-  const [baseRotation, setBaseRotation] = useState({ x: 0, y: 0 })
   
-  // Debug gesture zoom changes
+  // Lerping states for smooth transitions
+  const [currentRotation, setCurrentRotation] = useState({ x: 0, y: 0 })
+  const [targetRotation, setTargetRotation] = useState({ x: 0, y: 0 })
+  const [currentScale, setCurrentScale] = useState(1)
+  const [targetScale, setTargetScale] = useState(1)
+  const [currentHoverScale, setCurrentHoverScale] = useState(1)
+  const [targetHoverScale, setTargetHoverScale] = useState(1)
+  
+  // Lerping timing presets - Choose your preferred speed
+  const TIMING_PRESETS = {
+    INSTANT: { rotation: 0.1, scale: 0.1, hover: 0.1 },
+    FAST: { rotation: 0.3, scale: 0.2, hover: 0.15 },
+    NORMAL: { rotation: 0.8, scale: 0.5, hover: 0.3 },
+    SLOW: { rotation: 1.5, scale: 1.0, hover: 0.6 },
+    VERY_SLOW: { rotation: 3.0, scale: 2.0, hover: 1.0 }
+  }
+  
+  // Current timing preset - change this to adjust all animations
+  const CURRENT_PRESET = TIMING_PRESETS.FAST
+  
+  // Lerping parameters - Time-based for consistent speed regardless of framerate
+  const ROTATION_LERP_TIME = CURRENT_PRESET.rotation // seconds to complete rotation transition
+  const SCALE_LERP_TIME = CURRENT_PRESET.scale       // seconds to complete scale transition  
+  const HOVER_LERP_TIME = CURRENT_PRESET.hover       // seconds to complete hover transition
+  
+  // Convert time to lerp factor based on delta time
+  const getLerpFactor = (targetTime, delta) => {
+    return Math.min(1, (delta * 60) / (targetTime * 60)) // Normalize for 60fps baseline
+  }
+  
+  // Advanced easing functions for smoother animations
+  const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3)
+  const easeInOutQuad = (t) => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2
+  const easeOutElastic = (t) => {
+    const c4 = (2 * Math.PI) / 3
+    return t === 0 ? 0 : t === 1 ? 1 : Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * c4) + 1
+  }
+  
+  // Apply easing to lerp factor for different animation styles
+  const getEasedLerpFactor = (targetTime, delta, easingFunction = null) => {
+    const baseFactor = getLerpFactor(targetTime, delta)
+    return easingFunction ? easingFunction(baseFactor) : baseFactor
+  }
+  
+  // Update target rotation when pinchRotation changes
   useEffect(() => {
+    setTargetRotation({
+      x: pinchRotation.x,
+      y: pinchRotation.y
+    })
+    if (pinchRotation.x !== 0 || pinchRotation.y !== 0) {
+      console.log(`Cube target rotation updated: X:${pinchRotation.x.toFixed(2)}, Y:${pinchRotation.y.toFixed(2)}`)
+    }
+  }, [pinchRotation])
+
+  // Update target scale when gestureZoom changes
+  useEffect(() => {
+    setTargetScale(1 + gestureZoom)
     if (gestureZoom !== 0) {
-      console.log(`Cube received gestureZoom: ${gestureZoom}`)
+      console.log(`Cube target scale updated: ${(1 + gestureZoom).toFixed(2)}`)
     }
   }, [gestureZoom])
 
-  // Debug hand cursor hover
+  // Update target hover scale when hover state changes
   useEffect(() => {
+    setTargetHoverScale((hovered || handCursorHover) ? 1.1 : 1)
     if (handCursorHover) {
       console.log("Hand cursor hovering over cube!")
     }
-  }, [handCursorHover])
-
-  // Debug pinch rotation
-  useEffect(() => {
-    if (pinchRotation.x !== 0 || pinchRotation.y !== 0) {
-      console.log(`Cube received pinch rotation: X:${pinchRotation.x.toFixed(2)}, Y:${pinchRotation.y.toFixed(2)}`)
-    }
-  }, [pinchRotation])
+  }, [hovered, handCursorHover])
   
   // Handle keyboard events
   useEffect(() => {
@@ -50,16 +98,33 @@ function Cube({ gestureZoom = 0, handCursorHover = false, pinchRotation = { x: 0
     }
   }, [])
   
-  // Animation and keyboard controls
+  // Animation with smooth time-based lerping and keyboard controls
   useFrame((state, delta) => {
     if (meshRef.current) {
-      // Auto rotation combined with pinch rotation
-      meshRef.current.rotation.x = baseRotation.x + delta * 0.3 + pinchRotation.x
-      meshRef.current.rotation.y = baseRotation.y + delta * 0.5 + pinchRotation.y
+      // Calculate time-based lerp factors with different easing styles
+      const rotationLerpFactor = getEasedLerpFactor(ROTATION_LERP_TIME, delta, easeOutCubic)
+      const scaleLerpFactor = getEasedLerpFactor(SCALE_LERP_TIME, delta, easeInOutQuad)
+      const hoverLerpFactor = getEasedLerpFactor(HOVER_LERP_TIME, delta, easeOutElastic)
       
-      // Update base rotation for smooth transition
-      baseRotation.x += delta * 0.3
-      baseRotation.y += delta * 0.5
+      // Smooth lerping for rotation
+      const newRotation = {
+        x: THREE.MathUtils.lerp(currentRotation.x, targetRotation.x, rotationLerpFactor),
+        y: THREE.MathUtils.lerp(currentRotation.y, targetRotation.y, rotationLerpFactor)
+      }
+      setCurrentRotation(newRotation)
+      meshRef.current.rotation.x = newRotation.x
+      meshRef.current.rotation.y = newRotation.y
+      
+      // Smooth lerping for gesture zoom scale
+      const newScale = THREE.MathUtils.lerp(currentScale, targetScale, scaleLerpFactor)
+      setCurrentScale(newScale)
+      
+      // Smooth lerping for hover scale
+      const newHoverScale = THREE.MathUtils.lerp(currentHoverScale, targetHoverScale, hoverLerpFactor)
+      setCurrentHoverScale(newHoverScale)
+      
+      // Apply combined scale (gesture zoom * hover effect)
+      meshRef.current.scale.setScalar(newScale * newHoverScale)
       
       // Keyboard controls for camera
       const moveSpeed = 5
@@ -102,7 +167,6 @@ function Cube({ gestureZoom = 0, handCursorHover = false, pinchRotation = { x: 0
   return (
     <mesh
       ref={meshRef}
-      scale={(hovered || handCursorHover ? 1.1 : 1) * (1 + gestureZoom)}
       onPointerOver={(event) => setHover(true)}
       onPointerOut={(event) => setHover(false)}
       material={materials}

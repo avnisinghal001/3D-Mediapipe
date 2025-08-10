@@ -18,7 +18,7 @@ const UnifiedHandTracking = ({ onGestureChange, onCursorMove }) => {
   const [hoverStartTime, setHoverStartTime] = useState(null)
   const [hoveredElement, setHoveredElement] = useState(null)
   const [hoverProgress, setHoverProgress] = useState(0)
-  const HOVER_DURATION = 5000 // 5 seconds
+  const HOVER_DURATION = 1500 // 5 seconds
 
   // Initialize MediaPipe
   useEffect(() => {
